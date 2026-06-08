@@ -55,7 +55,7 @@ export function useCameraStream(camId) {
         // Poll /stats every second for fps / outputFps / bitrateKbps
         statsTimer = setInterval(async () => {
           try {
-            const res   = await fetch(`${API_BASE_URL}/streams/${camId}/stats`)
+            const res = await fetch(`${API_BASE_URL}/streams/${camId}/stats`)
             const stats = await res.json()
             if (!mounted) return
             setState(prev => ({

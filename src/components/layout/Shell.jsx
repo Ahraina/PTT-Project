@@ -4,9 +4,9 @@ import { NavLink, useLocation } from "react-router-dom"
 
 const NAV = [
   { to: "/",                 label: "Dashboard"        },
-  { to: "/management",       label: "Management"       },
   { to: "/live-monitoring",  label: "Live Monitoring"  },
   { to: "/system-resources", label: "System Resources" },
+  { to: "/management",       label: "Management"       },
 ]
 
 export default function Shell({ children }) {

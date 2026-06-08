@@ -12,3 +12,25 @@ services:
     ports:
       - "4000:4000"
     command: npm run server
+    depends_on:
+      - postgres
+
+  postgres:
+    image: postgres:17
+    container_name: ptt-postgres
+
+    restart: always
+
+    environment:
+      POSTGRES_DB: ptt_ai
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+
+    ports:
+      - "5432:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:

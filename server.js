@@ -11,6 +11,7 @@
 //   GET /api/streams/:id/stats
 //   WS  /ws
 
+import pg from "pg"
 import dotenv from "dotenv"
 import express from "express"
 import cors from "cors"
@@ -21,8 +22,24 @@ import { WebSocketServer } from "ws"
 dotenv.config()
 
 // ── Module-level state (survives across requests) ─────────────────────────────
-const nativeFpsCache = {}   // { [camId]: number }  — native FPS from ffprobe
-const streamStats = {}      // { [camId]: { fps, outputFps, bytes, bitrateKbps, lastTime, status } }
+const nativeFpsCache = {}  
+const streamStats = {}      
+// -- Postgresql connection pool
+const { Pool } = pg
+const pool = new Pool({
+  host: process.env.DB_HOST || "postgres",
+  port: Number(process.env.DB_PORT || 5432),
+  database: process.env.DB_NAME || "ptt_ai",
+  user: process.env.DB_USER || "postgres",
+  password: process.env.DB_PASSWORD || "postgres123",
+})
+pool.connect()
+  .then(() => {
+    console.log("✅ PostgreSQL Connected")
+  })
+  .catch(err => {
+    console.error("❌ PostgreSQL Error:", err)
+  })
 
 const app = express()
 
@@ -118,7 +135,7 @@ function getCameraNativeFps(rtspUrl) {
     const ffprobe = spawn("ffprobe", [
       "-v", "error",
       "-rtsp_transport", "tcp",
-      "-stimeout", "5000000",
+      "-timeout", "5000000",
       "-select_streams", "v:0",
       "-show_entries", "stream=avg_frame_rate,r_frame_rate",
       "-of", "json",
@@ -145,15 +162,109 @@ function getCameraNativeFps(rtspUrl) {
 }
 
 // ── Routes ────────────────────────────────────────────────────────────────────
-app.get("/api/cameras", (_req, res) => res.json(cameras))
+app.get("/api/cameras", async (_req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT
+        id,
+        camera_name AS name,
+        location,
+        ip_address AS ip,
+        rtsp_url AS "rtspUrl",
+        username,
+        password,
+        status,
+        active
+      FROM cameras
+      ORDER BY id
+    `)
 
-app.get("/api/dashboard/summary", (_req, res) => {
-  res.json({
-    totalCamera:     cameras.length,
-    activeCamera:    cameras.filter(c => c.active).length,
-    onlineCamera:    cameras.filter(c => c.status === "Online").length,
-    detectionsToday: 0,
-  })
+    res.json(result.rows)
+  } catch (err) {
+    console.error("GET /api/cameras error:", err)
+    res.status(500).json({ message: "Failed to fetch cameras" })
+  }
+})
+app.put("/api/cameras/:id", async (req, res) => {
+  try {
+    const id = Number(req.params.id)
+    const { name, location, ip, rtspUrl, username, password, status, active } = req.body
+
+    const result = await pool.query(
+      `
+      UPDATE cameras
+      SET
+        camera_name = $1,
+        location = $2,
+        ip_address = $3,
+        rtsp_url = $4,
+        username = $5,
+        password = $6,
+        status = $7,
+        active = $8
+      WHERE id = $9
+      RETURNING
+        id,
+        camera_name AS name,
+        location,
+        ip_address AS ip,
+        rtsp_url AS "rtspUrl",
+        username,
+        password,
+        status,
+        active
+      `,
+      [name, location, ip, rtspUrl, username, password, status, active, id]
+    )
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({ message: "Camera not found" })
+    }
+
+    res.json(result.rows[0])
+  } catch (err) {
+    console.error("PUT /api/cameras/:id error:", err)
+    res.status(500).json({ message: "Failed to update camera" })
+  }
+})
+app.delete("/api/cameras/:id", async (req, res) => {
+  try {
+    const id = Number(req.params.id)
+
+    const result = await pool.query(
+      "DELETE FROM cameras WHERE id = $1 RETURNING id",
+      [id]
+    )
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({ message: "Camera not found" })
+    }
+
+    res.json({ message: "Camera deleted", id })
+  } catch (err) {
+    console.error("DELETE /api/cameras/:id error:", err)
+    res.status(500).json({ message: "Failed to delete camera" })
+  }
+})
+
+app.get("/api/dashboard/summary", async (_req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT
+        COUNT(*)::int AS "totalCamera",
+        COUNT(*) FILTER (WHERE active = true)::int AS "activeCamera",
+        COUNT(*) FILTER (WHERE status = 'Online')::int AS "onlineCamera"
+      FROM cameras
+    `)
+
+    res.json({
+      ...result.rows[0],
+      detectionsToday: 0,
+    })
+  } catch (err) {
+    console.error("GET /api/dashboard/summary error:", err)
+    res.status(500).json({ message: "Failed to fetch dashboard summary" })
+  }
 })
 
 app.get("/api/system/status", async (_req, res) => {
@@ -204,9 +315,26 @@ app.get("/api/streams/:id/stats", (req, res) => {
 })
 
 // ── MJPEG stream ──────────────────────────────────────────────────────────────
-app.get("/api/streams/:id", (req, res) => {
-  const id     = Number(req.params.id)
-  const camera = cameras.find(c => c.id === id)
+app.get("/api/streams/:id", async (req, res) => {
+  const id = Number(req.params.id)
+
+  const result = await pool.query(
+    `
+    SELECT
+      id,
+      camera_name AS name,
+      location,
+      ip_address AS ip,
+      rtsp_url AS "rtspUrl",
+      status,
+      active
+    FROM cameras
+    WHERE id = $1
+    `,
+    [id]
+  )
+
+  const camera = result.rows[0]
 
   if (!camera || !camera.rtspUrl) {
     return res.status(404).json({ message: "Camera stream not found" })
@@ -248,43 +376,62 @@ app.get("/api/streams/:id", (req, res) => {
     "-vf", "scale=1280:-1",
     "-f", "mpjpeg",
     "-q:v", "5",
+    "-progress", "pipe:2",
     "pipe:1",
   ])
 
-  // Count JPEG frames delivered to client for accurate output-FPS measurement
   ffmpeg.stdout.on("data", chunk => {
-    streamStats[id].bytes += chunk.length
+  streamStats[id].bytes += chunk.length
 
-    // Each JPEG starts with SOI marker FF D8
-    let pos = 0
-    while (pos < chunk.length - 1) {
-      if (chunk[pos] === 0xff && chunk[pos + 1] === 0xd8) {
-        streamStats[id].frameCount++
-        pos += 2
-      } else {
-        pos++
+  // นับจำนวน frame จาก MJPEG boundary
+  const text = chunk.toString("binary")
+  const matches = text.match(/--ffmpeg/g)
+  if (matches) {
+    streamStats[id].frameCount += matches.length
+  }
+
+  res.write(chunk)
+})
+
+  // Parse ffmpeg -progress lines from stderr for accurate fps + bitrate
+  // e.g. "fps=25.00" or "bitrate=1234.5kbits/s"
+  let stderrBuf = ""
+  ffmpeg.stderr.on("data", data => {
+    stderrBuf += data.toString()
+    const lines = stderrBuf.split("\n")
+    stderrBuf = lines.pop()
+
+    for (const line of lines) {
+      const fpsMath = line.match(/^fps=\s*([\d.]+)/)
+      if (fpsMath) {
+        const val = parseFloat(fpsMath[1])
+        if (val > 0) streamStats[id].outputFps = Math.round(val)
+      }
+      const bitMath = line.match(/^bitrate=\s*([\d.]+)kbits/)
+      if (bitMath) {
+        const val = parseFloat(bitMath[1])
+        if (val > 0) streamStats[id].bitrateKbps = Math.round(val)
       }
     }
-
-    res.write(chunk)
   })
 
-  ffmpeg.stderr.on("data", data => { console.log("FFMPEG:", data.toString()) })
   ffmpeg.on("close", code => { console.log("FFMPEG EXIT CODE:", code) })
 
-  // Every second: compute outputFps + bitrate, then reset counters
+  // Fallback bitrate calc from byte count
   const fpsTimer = setInterval(() => {
-    const now     = Date.now()
-    const elapsed = (now - streamStats[id].lastTime) / 1000
+  const now = Date.now()
+  const elapsed = (now - streamStats[id].lastTime) / 1000
 
-    if (elapsed > 0) {
-      streamStats[id].outputFps   = Math.round(streamStats[id].frameCount / elapsed)
-      streamStats[id].bitrateKbps = Math.round((streamStats[id].bytes * 8) / elapsed / 1000)
-      streamStats[id].frameCount  = 0
-      streamStats[id].bytes       = 0
-      streamStats[id].lastTime    = now
-    }
-  }, 1000)
+  if (elapsed > 0) {
+    streamStats[id].outputFps = Math.round(streamStats[id].frameCount / elapsed)
+
+    streamStats[id].bitrateKbps = Math.round((streamStats[id].bytes * 8) / elapsed / 1000)
+  }
+
+  streamStats[id].frameCount = 0
+  streamStats[id].bytes = 0
+  streamStats[id].lastTime = now
+}, 1000)
 
   req.on("close", () => {
     clearInterval(fpsTimer)
@@ -308,3 +455,4 @@ wss.on("connection", ws => {
 
   ws.on("close", () => clearInterval(timer))
 })
+

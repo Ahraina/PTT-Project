@@ -31,7 +31,11 @@ function StatCard({ icon: Icon, label, value, tone = "blue" }) {
 }
 
 function CamSlot({ cam }) {
-  const { detections, fps, status, streamUrl, camera } = useCameraStream(cam?.id)
+  const { fps, outputFps, bitrateKbps, status, streamUrl, camera } = useCameraStream(cam?.id)
+  console.log({
+  fps,
+  outputFps
+})
   const hasAlert = false
   const displayName = camera?.name || cam?.name || "Camera"
 
@@ -49,7 +53,7 @@ function CamSlot({ cam }) {
       <div className="relative bg-gray-100 h-[360px] flex items-center justify-center overflow-hidden">
               {cam?.active ? (
             <img
-              src={`http://localhost:4000/api/streams/${cam.id}`}
+              src={streamUrl}
               alt={displayName}
               className="absolute inset-0 w-full h-full object-contain bg-black"/>
           ) : streamUrl && status === "streaming" ? (
@@ -68,13 +72,10 @@ function CamSlot({ cam }) {
           )}
 
             {cam?.active && (
-          <div className="absolute top-2 right-2 bg-black/50 text-white text-[10px] px-1.5 py-0.5 rounded z-10">
-            {fps} fps
-          </div>
+            <div className="absolute top-2 right-2 bg-black/60 text-white text-[10px] px-2 py-1 rounded z-10">
+               FPS: {outputFps || fps || "—"}
+            </div>
           )}
-          <div className="absolute top-2 right-2 bg-black/50 text-white text-[10px] px-1.5 py-0.5 rounded z-10">
-            {fps} fps
-          </div>
       </div>
     </div>
   )
@@ -83,6 +84,8 @@ function CamSlot({ cam }) {
 export default function Dashboard() {
   const [sys, setSys] = useState(null)
   const [cameras, setCameras] = useState([])
+  const [currentPage, setCurrentPage] = useState(1)
+  const camsPerPage = 4
 
   useEffect(() => {
     Promise.all([fetchDashboardSummary(), fetchCameras()])
@@ -93,7 +96,11 @@ export default function Dashboard() {
       .catch(console.error)
   }, [])
 
-  const displayCams = cameras.filter(c => c.active)
+  const activeCams = cameras.filter(c => c.active)
+  const totalPages = Math.ceil(activeCams.length / camsPerPage)
+
+  const startIndex = (currentPage - 1) * camsPerPage
+  const displayCams = activeCams.slice(startIndex, startIndex + camsPerPage)
 
   return (
     <div className="flex flex-col gap-5">
@@ -107,6 +114,68 @@ export default function Dashboard() {
       <div className="grid grid-cols-2 gap-4">
         {displayCams.map(cam => <CamSlot key={cam.id} cam={cam} />)}
       </div>
+      <div className="flex justify-center gap-2">
+        {Array.from({ length: totalPages }, (_, i) => (
+          <button
+            key={i + 1}
+            onClick={() => setCurrentPage(i + 1)}
+            className={`px-3 py-1 rounded-md ${
+              currentPage === i + 1 ? "bg-blue-500 text-white" : "bg-gray-200 text-gray-700"
+            }`}
+          >
+            {i + 1}
+          </button>
+        ))}
+      </div>
+      {totalPages > 1 && (
+  <div className="flex justify-center items-center gap-3 mt-4">
+    <button
+      onClick={() => setCurrentPage(1)}
+      disabled={currentPage === 1}
+      className="w-12 h-12 rounded-full bg-white border disabled:opacity-40"
+    >
+      «
+    </button>
+
+    <button
+      onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+      disabled={currentPage === 1}
+      className="w-12 h-12 rounded-full bg-white border disabled:opacity-40"
+    >
+      ‹
+    </button>
+
+    {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
+      <button
+        key={page}
+        onClick={() => setCurrentPage(page)}
+        className={`w-12 h-12 rounded-full border ${
+          currentPage === page
+            ? "bg-blue-500 text-white"
+            : "bg-white text-gray-700"
+        }`}
+      >
+        {page}
+      </button>
+    ))}
+
+    <button
+      onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+      disabled={currentPage === totalPages}
+      className="w-12 h-12 rounded-full bg-white border disabled:opacity-40"
+    >
+      ›
+    </button>
+
+    <button
+      onClick={() => setCurrentPage(totalPages)}
+      disabled={currentPage === totalPages}
+      className="w-12 h-12 rounded-full bg-white border disabled:opacity-40"
+    >
+      »
+    </button>
+  </div>
+)}
     </div>
   )
 }

@@ -11,7 +11,7 @@ const DISPLAY_MODES = [
 ]
 
 function LiveFeed({ cam }) {
-  const { detections, fps, bitrateKbps, status, streamUrl } = useCameraStream(cam.id)
+  const { detections, outputFps, bitrateKbps, status, streamUrl } = useCameraStream(cam.id)
   const hasAlert = false
 
   return (
@@ -145,32 +145,44 @@ export default function LiveMonitoring() {
       </div>
 
       {/* Camera Status table */}
-      <div className="bg-white border border-gray-200 rounded-lg p-5">
-        <p className="text-base font-semibold text-gray-800 mb-4">Camera Status</p>
-        <div className="flex flex-col gap-3">
-          {[
-            { cam: selectedCams[0], fps: fps1, br: br1, status: s1 },
-            { cam: selectedCams[1], fps: fps2, br: br2, status: s2 },
-          ].filter(r => r.cam).map(({ cam, fps, br, status }) => (
-            <div key={cam.id} className="flex items-center gap-6">
-              <span className="text-sm text-gray-700 w-48">{cam.name} - {cam.ip || "—"}</span>
-              <span className={`px-3 py-1 rounded text-sm font-medium ${
-                cam.status === "Online"
-                  ? "bg-green-100 text-green-700 border border-green-200"
-                  : "bg-red-100 text-red-600 border border-red-200"
-              }`}>{cam.status}</span>
-              <div className="ml-4">
-                <p className="text-xs text-gray-500">FPS</p>
-                <p className="text-sm font-semibold text-gray-800">{fps || "—"}</p>
-              </div>
-              <div>
-                <p className="text-xs text-gray-500">bitrateKbps</p>
-                <p className="text-sm font-semibold text-gray-800">{br ? `${br} kbps` : "—"}</p>
-              </div>
-            </div>
-          ))}
+<div className="bg-white border border-gray-200 rounded-lg p-5">
+  <p className="text-base font-semibold text-gray-800 mb-4">Camera Status</p>
+
+  <div className="flex flex-col gap-3">
+    {[
+      { cam: selectedCams[0], fps: fps1, br: br1, status: s1 },
+      { cam: selectedCams[1], fps: fps2, br: br2, status: s2 },
+    ].filter(r => r.cam).map(({ cam, fps, br, status }) => (
+      <div
+        key={cam.id}
+        className="grid grid-cols-[2fr_120px_100px_160px] gap-6 items-center border-b border-gray-100 last:border-0 pb-3 last:pb-0"
+      >
+        <div>
+          <p className="text-sm font-medium text-gray-700">{cam.name}</p>
+          <p className="text-xs text-gray-500">{cam.ip || "—"}</p>
+        </div>
+
+        <span className={`inline-flex items-center justify-center px-3 py-1 rounded text-sm font-medium w-fit ${
+          cam.status === "Online"
+            ? "bg-green-100 text-green-700 border border-green-200"
+            : "bg-red-100 text-red-600 border border-red-200"
+        }`}>
+          {cam.status}
+        </span>
+
+        <div>
+          <p className="text-xs text-gray-500">FPS</p>
+          <p className="text-sm font-semibold text-gray-800">{fps || "—"}</p>
+        </div>
+
+        <div>
+          <p className="text-xs text-gray-500">bitrateKbps</p>
+          <p className="text-sm font-semibold text-gray-800">{br ? `${br} kbps` : "—"}</p>
         </div>
       </div>
+    ))}
+  </div>
+</div>
     </div>
   )
 }
