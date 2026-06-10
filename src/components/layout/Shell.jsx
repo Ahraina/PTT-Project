@@ -5,6 +5,7 @@ import { NavLink, useLocation } from "react-router-dom"
 const NAV = [
   { to: "/",                 label: "Dashboard"        },
   { to: "/live-monitoring",  label: "Live Monitoring"  },
+  { to: "/playback",         label: "Playback"         },
   { to: "/system-resources", label: "System Resources" },
   { to: "/management",       label: "Management"       },
 ]

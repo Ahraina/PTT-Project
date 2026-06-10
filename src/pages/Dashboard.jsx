@@ -1,5 +1,5 @@
 // src/pages/Dashboard.jsx
-import React, { useEffect, useState } from "react"
+import React, { useEffect, useState , useRef } from "react"
 import { FaVideo } from "react-icons/fa"
 import { MdVideocam } from "react-icons/md"
 import { HiOutlineStatusOnline } from "react-icons/hi"
@@ -31,18 +31,31 @@ function StatCard({ icon: Icon, label, value, tone = "blue" }) {
 }
 
 function CamSlot({ cam }) {
-  const { fps, outputFps, bitrateKbps, status, streamUrl, camera } = useCameraStream(cam?.id)
-  console.log({
-  fps,
-  outputFps
-})
-  const hasAlert = false
+  const boxRef = useRef(null)
+  const { fps, outputFps, status, streamUrl, camera } = useCameraStream(cam?.id)
+
   const displayName = camera?.name || cam?.name || "Camera"
+  const currentFps = outputFps || fps || 0
+  const hasRtsp = !!cam?.rtspUrl
+  const hasHttps = !!cam?.hlsUrl
+
+  const handleFullscreen = async () => {
+  try {
+    if (!document.fullscreenElement) {
+      await boxRef.current?.requestFullscreen()
+    } else {
+      await document.exitFullscreen()
+    }
+  } catch (err) {
+    console.error(err)
+  }
+}
 
   return (
     <div className="bg-white rounded-lg overflow-hidden border border-gray-200 flex flex-col">
       <div className="bg-[#2d3448] px-4 py-2.5 flex items-center justify-between">
         <span className="text-white text-sm font-medium">{displayName}</span>
+
         <span className={`text-[10px] px-2 py-0.5 rounded-full ${
           status === "streaming" ? "bg-green-100 text-green-700" : "bg-gray-200 text-gray-600"
         }`}>
@@ -50,32 +63,50 @@ function CamSlot({ cam }) {
         </span>
       </div>
 
-      <div className="relative bg-gray-100 h-[360px] flex items-center justify-center overflow-hidden">
-              {cam?.active ? (
-            <img
-              src={streamUrl}
-              alt={displayName}
-              className="absolute inset-0 w-full h-full object-contain bg-black"/>
-          ) : streamUrl && status === "streaming" ? (
-            <img
-              src={streamUrl}
-              alt={displayName}
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-          ) : (
-            <div className="flex flex-col items-center gap-2 opacity-40">
-              <FaVideo className="w-10 h-10 text-gray-400" />
-              {status === "connecting" && <span className="text-xs text-gray-500">Connecting...</span>}
-              {status === "offline" && <span className="text-xs text-gray-500">Offline</span>}
-              {status === "streaming" && <span className="text-xs text-gray-500">Mock Stream</span>}
-            </div>
-          )}
+      <div
+        ref={boxRef}
+        className="relative bg-black h-[360px] flex items-center justify-center overflow-hidden"
+      >
+            {hasRtsp ? (
+              <img
+                src={`${import.meta.env.VITE_API_BASE_URL}/streams/${cam.id}`}
+                alt={displayName}
+                className="absolute inset-0 w-full h-full object-contain bg-black"
+              />
+            ) : hasHttps ? (
+              <iframe
+                src={cam.hlsUrl}
+                className="absolute inset-0 w-full h-full border-0"
+                title={displayName}
+                allowFullScreen
+              />
+            ) : (
+          <div className="flex flex-col items-center gap-2 opacity-40">
+            <FaVideo className="w-10 h-10 text-gray-400" />
+            <span className="text-xs text-gray-500">
+              {status === "connecting" ? "Connecting..." : status === "offline" ? "Offline" : "No signal"}
+            </span>
+          </div>
+        )}
 
-            {cam?.active && (
-            <div className="absolute top-2 right-2 bg-black/60 text-white text-[10px] px-2 py-1 rounded z-10">
-               FPS: {outputFps || fps || "—"}
-            </div>
-          )}
+        <div
+          className={`absolute top-2 right-2 z-20 text-xs px-2 py-1 rounded font-medium ${
+            currentFps >= 20
+              ? "bg-green-500/80 text-white"
+              : currentFps >= 10
+                ? "bg-yellow-500/80 text-white"
+                : "bg-red-500/80 text-white"
+          }`}
+        >
+          ● {currentFps || "—"} FPS
+        </div>
+
+        <button
+          onClick={handleFullscreen}
+          className="absolute bottom-2 right-2 z-20 text-white border border-white/40 rounded px-2 py-1 text-xs bg-black/50 hover:bg-black/70"
+        >
+          {document.fullscreenElement ? "🗗" : "⛶"}
+        </button>
       </div>
     </div>
   )
@@ -113,19 +144,6 @@ export default function Dashboard() {
 
       <div className="grid grid-cols-2 gap-4">
         {displayCams.map(cam => <CamSlot key={cam.id} cam={cam} />)}
-      </div>
-      <div className="flex justify-center gap-2">
-        {Array.from({ length: totalPages }, (_, i) => (
-          <button
-            key={i + 1}
-            onClick={() => setCurrentPage(i + 1)}
-            className={`px-3 py-1 rounded-md ${
-              currentPage === i + 1 ? "bg-blue-500 text-white" : "bg-gray-200 text-gray-700"
-            }`}
-          >
-            {i + 1}
-          </button>
-        ))}
       </div>
       {totalPages > 1 && (
   <div className="flex justify-center items-center gap-3 mt-4">

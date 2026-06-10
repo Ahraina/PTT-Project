@@ -5,6 +5,7 @@ import Dashboard from "./pages/Dashboard.jsx";
 import Management from "./pages/Management.jsx";
 import LiveMonitoring from "./pages/LiveMonitoring.jsx";
 import SystemResources from "./pages/SystemResources.jsx";
+import Playback from "./pages/Playback.jsx";
 
 export default function App() {
   return (
@@ -14,6 +15,7 @@ export default function App() {
         <Route path="/management" element={<Management />} />
         <Route path="/live-monitoring" element={<LiveMonitoring />} />
         <Route path="/system-resources" element={<SystemResources />} />
+        <Route path="/playback" element={<Playback />} />
       </Routes>
     </Shell>
   );

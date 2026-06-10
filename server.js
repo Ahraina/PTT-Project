@@ -18,12 +18,15 @@ import cors from "cors"
 import os from "os"
 import { exec, spawn } from "child_process"
 import { WebSocketServer } from "ws"
+import fs from "fs"
+import path from "path"
 
 dotenv.config()
 
+
 // ── Module-level state (survives across requests) ─────────────────────────────
 const nativeFpsCache = {}  
-const streamStats = {}      
+const streamStats = {}  
 // -- Postgresql connection pool
 const { Pool } = pg
 const pool = new Pool({
@@ -51,6 +54,12 @@ console.log("CAMERA_01_RTSP =", CAMERA_01_RTSP)
 
 app.use(cors())
 app.use(express.json())
+app.use(
+  "/snapshots",
+  express.static(
+    path.join(process.cwd(), "snapshots")
+  )
+)
 
 // ── Camera list ───────────────────────────────────────────────────────────────
 const cameras = [
@@ -171,6 +180,7 @@ app.get("/api/cameras", async (_req, res) => {
         location,
         ip_address AS ip,
         rtsp_url AS "rtspUrl",
+        hls_url AS "hlsUrl",
         username,
         password,
         status,
@@ -185,10 +195,79 @@ app.get("/api/cameras", async (_req, res) => {
     res.status(500).json({ message: "Failed to fetch cameras" })
   }
 })
+
+
+app.post("/api/cameras", async (req, res) => {
+  try {
+    const { name, location, ip, rtspUrl, hlsUrl, username, password, status, active } = req.body
+
+    const result = await pool.query(
+      `
+      INSERT INTO cameras
+      (camera_name, location, ip_address, rtsp_url, hls_url, username, password, status, active)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      RETURNING
+        id,
+        camera_name AS name,
+        location,
+        ip_address AS ip,
+        rtsp_url AS "rtspUrl",
+        hls_url AS "hlsUrl",
+        username,
+        password,
+        status,
+        active
+      `,
+      [
+        name,
+        location,
+        ip,
+        rtspUrl,
+        hlsUrl,
+        username,
+        password,
+        status || "Offline",
+        active ?? false,
+      ]
+    )
+
+    res.status(201).json(result.rows[0])
+  } catch (err) {
+    console.error("POST /api/cameras error:", err)
+    res.status(500).json({ message: "Failed to create camera" })
+  }
+})
+
+
+app.get("/api/recordings", async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT
+        r.id,
+        r.camera_id AS "cameraId",
+        c.camera_name AS "cameraName",
+        c.location,
+        r.file_path AS "filePath",
+        r.start_time AS "startTime",
+        r.end_time AS "endTime",
+        r.duration_seconds AS "durationSeconds",
+        r.status,
+        r.created_at AS "createdAt"
+      FROM recordings r
+      LEFT JOIN cameras c ON c.id = r.camera_id
+      ORDER BY r.start_time DESC
+    `)
+
+    res.json(result.rows)
+  } catch (err) {
+    console.error("GET /api/recordings error:", err)
+    res.status(500).json({ message: "Failed to fetch recordings" })
+  }
+})
 app.put("/api/cameras/:id", async (req, res) => {
   try {
     const id = Number(req.params.id)
-    const { name, location, ip, rtspUrl, username, password, status, active } = req.body
+    const { name, location, ip, rtspUrl, hlsUrl, username, password, status, active } = req.body
 
     const result = await pool.query(
       `
@@ -198,23 +277,25 @@ app.put("/api/cameras/:id", async (req, res) => {
         location = $2,
         ip_address = $3,
         rtsp_url = $4,
-        username = $5,
-        password = $6,
-        status = $7,
-        active = $8
-      WHERE id = $9
+        hls_url = $5,
+        username = $6,
+        password = $7,
+        status = $8,
+        active = $9
+      WHERE id = $10
       RETURNING
         id,
         camera_name AS name,
         location,
         ip_address AS ip,
         rtsp_url AS "rtspUrl",
+        hls_url AS "hlsUrl",
         username,
         password,
         status,
         active
       `,
-      [name, location, ip, rtspUrl, username, password, status, active, id]
+      [name, location, ip, rtspUrl, hlsUrl, username, password, status, active, id]
     )
 
     if (result.rowCount === 0) {
@@ -244,6 +325,78 @@ app.delete("/api/cameras/:id", async (req, res) => {
   } catch (err) {
     console.error("DELETE /api/cameras/:id error:", err)
     res.status(500).json({ message: "Failed to delete camera" })
+  }
+})
+
+app.post("/api/cameras/:id/snapshot", async (req, res) => {
+  try {
+    const cameraId = Number(req.params.id)
+
+    const result = await pool.query(
+      `
+      SELECT
+        id,
+        camera_name,
+        rtsp_url
+      FROM cameras
+      WHERE id = $1
+      `,
+      [cameraId]
+    )
+
+    const camera = result.rows[0]
+
+    if (!camera || !camera.rtsp_url) {
+      return res.status(404).json({
+        message: "Camera not found"
+      })
+    }
+
+    const snapshotsDir = path.join(process.cwd(), "snapshots")
+
+    if (!fs.existsSync(snapshotsDir)) {
+      fs.mkdirSync(snapshotsDir, { recursive: true })
+    }
+
+    const filename = `camera-${cameraId}-${Date.now()}.jpg`
+
+    const filepath = path.join(
+      snapshotsDir,
+      filename
+    )
+
+    const ffmpeg = spawn("ffmpeg", [
+      "-rtsp_transport",
+      "tcp",
+      "-i",
+      camera.rtsp_url,
+      "-frames:v",
+      "1",
+      "-q:v",
+      "2",
+      filepath
+    ])
+
+    ffmpeg.on("close", code => {
+      if (code !== 0) {
+        return res.status(500).json({
+          message: "Screenshot failed"
+        })
+      }
+
+      res.json({
+        success: true,
+        file: filename,
+        path: `/snapshots/${filename}`
+      })
+    })
+
+  } catch (err) {
+    console.error(err)
+
+    res.status(500).json({
+      message: "Snapshot error"
+    })
   }
 })
 
@@ -326,6 +479,7 @@ app.get("/api/streams/:id", async (req, res) => {
       location,
       ip_address AS ip,
       rtsp_url AS "rtspUrl",
+      hls_url AS "hlsUrl",
       status,
       active
     FROM cameras
@@ -336,9 +490,15 @@ app.get("/api/streams/:id", async (req, res) => {
 
   const camera = result.rows[0]
 
-  if (!camera || !camera.rtspUrl) {
-    return res.status(404).json({ message: "Camera stream not found" })
-  }
+const streamSource =
+  camera?.rtspUrl ||
+  camera?.hlsUrl
+
+if (!camera || !streamSource) {
+  return res.status(404).json({
+    message: "Camera stream not found"
+  })
+}
 
   // Initialise per-stream stats
   streamStats[id] = {
@@ -355,7 +515,7 @@ app.get("/api/streams/:id", async (req, res) => {
   if (nativeFpsCache[id]) {
     streamStats[id].fps = nativeFpsCache[id]
   } else {
-    getCameraNativeFps(camera.rtspUrl).then(nativeFps => {
+    getCameraNativeFps(streamSource).then(nativeFps => {
       nativeFpsCache[id] = nativeFps
       if (streamStats[id]) streamStats[id].fps = nativeFps
       console.log(`Camera ${id} native FPS =`, nativeFps)
@@ -371,7 +531,7 @@ app.get("/api/streams/:id", async (req, res) => {
 
   const ffmpeg = spawn("ffmpeg", [
     "-rtsp_transport", "tcp",
-    "-i", camera.rtspUrl,
+    "-i", streamSource,
     "-an",
     "-vf", "scale=1280:-1",
     "-f", "mpjpeg",

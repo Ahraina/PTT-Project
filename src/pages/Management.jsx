@@ -7,6 +7,18 @@ export default function Management() {
   const [search, setSearch] = useState("")
   const [cameras, setCameras] = useState([])
   const [editing, setEditing] = useState(null)
+  const [adding, setAdding] = useState(false)
+  const [newCamera, setNewCamera] = useState({
+    name: "",
+    location: "",
+    ip: "",
+    rtspUrl: "",
+    hlsUrl: "",
+    username: "",
+    password: "",
+    status: "Online",
+    active: true,
+  })
 
   useEffect(() => {
     fetchCameras().then(setCameras).catch(console.error)
@@ -54,6 +66,36 @@ export default function Management() {
     }
   }
 
+  const handleAddCamera = async () => {
+    try {
+      const res = await fetch(`${import.meta.env.VITE_API_BASE_URL}/cameras`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newCamera),
+      })
+
+      if (!res.ok) throw new Error("Add camera failed")
+
+      const created = await res.json()
+      setCameras(prev => [...prev, created])
+      setAdding(false)
+
+      setNewCamera({
+        name: "",
+        location: "",
+        ip: "",
+        rtspUrl: "",
+        username: "",
+        password: "",
+        status: "Online",
+        active: true,
+      })
+    } catch (err) {
+      console.error(err)
+      alert("Add camera failed")
+    }
+  }
+
   const gridCols = "grid-cols-[60px_1fr_1fr_120px_1fr_120px_1.2fr_170px]"
 
   return (
@@ -69,10 +111,19 @@ export default function Management() {
       </div>
 
       <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-        <div className={`grid ${gridCols} px-6 py-3 border-b border-gray-200`}>
+        <div className={`grid ${gridCols} px-6 py-3 border-b border-gray-200 items-center`}>
           {["No.", "Camera name", "Location", "Status", "Username", "Password", "IP Address"].map(h => (
             <span key={h} className="text-sm font-medium text-gray-700">{h}</span>
           ))}
+
+          <div className="flex justify-end">
+            <button
+              onClick={() => setAdding(true)}
+              className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded text-sm"
+            >
+              + Add Camera
+            </button>
+          </div>
         </div>
 
         {filtered.map((cam, i) => (
@@ -122,6 +173,85 @@ export default function Management() {
         )}
       </div>
 
+      {adding && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-white p-6 rounded-lg w-[420px]">
+            <h2 className="text-lg font-semibold mb-4">Add Camera</h2>
+
+            <input
+              className="w-full border p-2 mb-3"
+              placeholder="Camera name"
+              value={newCamera.name}
+              onChange={e => setNewCamera({ ...newCamera, name: e.target.value })}
+            />
+
+            <input
+              className="w-full border p-2 mb-3"
+              placeholder="Location"
+              value={newCamera.location}
+              onChange={e => setNewCamera({ ...newCamera, location: e.target.value })}
+            />
+
+            <input
+              className="w-full border p-2 mb-3"
+              placeholder="IP Address"
+              value={newCamera.ip}
+              onChange={e => setNewCamera({ ...newCamera, ip: e.target.value })}
+            />
+
+            <input
+              className="w-full border p-2 mb-3"
+              placeholder="RTSP URL"
+              value={newCamera.rtspUrl}
+              onChange={e => setNewCamera({ ...newCamera, rtspUrl: e.target.value })}
+            />
+
+            <input
+              className="w-full border p-2 mb-3"
+              placeholder="Stream URL"
+              value={newCamera.hlsUrl || ""}
+              onChange={e =>
+                setNewCamera({
+                  ...newCamera,
+                  hlsUrl: e.target.value,
+                })
+              }
+            />
+
+            <input
+              className="w-full border p-2 mb-3"
+              placeholder="Username"
+              value={newCamera.username}
+              onChange={e => setNewCamera({ ...newCamera, username: e.target.value })}
+            />
+
+            <input
+              type="password"
+              className="w-full border p-2 mb-3"
+              placeholder="Password"
+              value={newCamera.password}
+              onChange={e => setNewCamera({ ...newCamera, password: e.target.value })}
+            />
+
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setAdding(false)}
+                className="px-4 py-2 rounded border"
+              >
+                Cancel
+              </button>
+
+              <button
+                onClick={handleAddCamera}
+                className="bg-blue-500 text-white px-4 py-2 rounded"
+              >
+                Add
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {editing && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <div className="bg-white p-6 rounded-lg w-[420px]">
@@ -146,6 +276,25 @@ export default function Management() {
               placeholder="IP Address"
               value={editing.ip || ""}
               onChange={e => setEditing({ ...editing, ip: e.target.value })}
+            />
+
+            <input
+              className="w-full border p-2 mb-3"
+              placeholder="RTSP URL"
+              value={editing.rtspUrl || ""}
+              onChange={e => setEditing({ ...editing, rtspUrl: e.target.value })}
+            />
+
+            <input
+              className="w-full border p-2 mb-3"
+              placeholder="Stream URL"
+              value={editing.hlsUrl || ""}
+              onChange={e =>
+                setEditing({
+                  ...editing,
+                  hlsUrl: e.target.value,
+                })
+              }
             />
 
             <input

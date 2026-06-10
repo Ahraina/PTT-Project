@@ -16,6 +16,7 @@ export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api"
 export const WS_BASE_URL =
   import.meta.env.VITE_WS_BASE_URL ||
   `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`
+  
 
 export const USE_MOCK = String(import.meta.env.VITE_USE_MOCK ?? "true") === "true"
 
@@ -59,6 +60,26 @@ export async function fetchDashboardSummary() {
     }
   }
   return apiGet("/dashboard/summary")
+}
+
+export async function fetchRecordings() {
+  if (USE_MOCK) {
+    return [
+      {
+        id: 1,
+        cameraId: 3,
+        cameraName: "Camera 101",
+        location: "Yak Asok",
+        filePath: "/recordings/cam-101-demo.mp4",
+        startTime: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+        endTime: new Date().toISOString(),
+        durationSeconds: 600,
+        status: "completed",
+      },
+    ]
+  }
+
+  return apiGet("/recordings")
 }
 
 
