@@ -27,10 +27,12 @@ dotenv.config()
 // ── Module-level state (survives across requests) ─────────────────────────────
 const nativeFpsCache = {}  
 const streamStats = {}  
+const recordingProcesses = {}
+
 // -- Postgresql connection pool
 const { Pool } = pg
 const pool = new Pool({
-  host: process.env.DB_HOST || "postgres",
+  host: process.env.DB_HOST || "localhost",
   port: Number(process.env.DB_PORT || 5432),
   database: process.env.DB_NAME || "ptt_ai",
   user: process.env.DB_USER || "postgres",
@@ -60,7 +62,17 @@ app.use(
     path.join(process.cwd(), "snapshots")
   )
 )
+app.use("/recordings",
+  express.static(
+    path.join(process.cwd(),"recordings")
+  )
+)
 
+app.use("/thumbnails",
+  express.static(
+    path.join(process.cwd(),"thumbnails")
+  )
+)
 // ── Camera list ───────────────────────────────────────────────────────────────
 const cameras = [
   { id: 1, name: "Camera 01", location: "Infra Plus",  ip: "rcms-rtsp.infra-corp.co", rtspUrl: CAMERA_01_RTSP, status: "Online",  active: true  },
@@ -170,6 +182,12 @@ function getCameraNativeFps(rtspUrl) {
   })
 }
 
+function ensureDir(dir) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true })
+  }
+}
+
 // ── Routes ────────────────────────────────────────────────────────────────────
 app.get("/api/cameras", async (_req, res) => {
   try {
@@ -248,6 +266,7 @@ app.get("/api/recordings", async (req, res) => {
         c.camera_name AS "cameraName",
         c.location,
         r.file_path AS "filePath",
+        r.thumbnail_path AS "thumbnailPath",
         r.start_time AS "startTime",
         r.end_time AS "endTime",
         r.duration_seconds AS "durationSeconds",
@@ -328,6 +347,29 @@ app.delete("/api/cameras/:id", async (req, res) => {
   }
 })
 
+// ---------- Download Button ------------ //
+app.get("/api/recordings/:id/download", async (req, res) => {
+  const result = await pool.query(
+    "SELECT * FROM recordings WHERE id = $1",
+    [Number(req.params.id)]
+  )
+
+  const record = result.rows[0]
+
+  if (!record) {
+    return res.status(404).json({
+      message: "Recording not found"
+    })
+  }
+
+  const filePath = path.join(
+    process.cwd(),
+    record.file_path.replace(/^\/+/, "")
+  )
+
+  res.download(filePath)
+})
+
 app.post("/api/cameras/:id/snapshot", async (req, res) => {
   try {
     const cameraId = Number(req.params.id)
@@ -405,18 +447,25 @@ app.get("/api/dashboard/summary", async (_req, res) => {
     const result = await pool.query(`
       SELECT
         COUNT(*)::int AS "totalCamera",
-        COUNT(*) FILTER (WHERE active = true)::int AS "activeCamera",
-        COUNT(*) FILTER (WHERE status = 'Online')::int AS "onlineCamera"
+        COUNT(*) FILTER (WHERE active = true)::int AS "activeCamera"
       FROM cameras
     `)
 
+    const onlineCamera = Object.values(streamStats)
+      .filter(s => s.status === "streaming")
+      .length
+
     res.json({
       ...result.rows[0],
+      onlineCamera,
       detectionsToday: 0,
     })
+
   } catch (err) {
-    console.error("GET /api/dashboard/summary error:", err)
-    res.status(500).json({ message: "Failed to fetch dashboard summary" })
+    console.error(err)
+    res.status(500).json({
+      message: "Failed to fetch dashboard summary"
+    })
   }
 })
 
@@ -467,6 +516,17 @@ app.get("/api/streams/:id/stats", (req, res) => {
   })
 })
 
+function buildRtspUrl(rtspUrl, username, password) {
+  if (!rtspUrl) return ""
+
+  // ถ้า URL มี user:pass อยู่แล้ว ไม่ต้องทำซ้ำ
+  if (rtspUrl.includes("@")) return rtspUrl
+
+  if (!username || !password) return rtspUrl
+
+  return rtspUrl.replace("rtsp://", `rtsp://${encodeURIComponent(username)}:${encodeURIComponent(password)}@`)
+}
+
 // ── MJPEG stream ──────────────────────────────────────────────────────────────
 app.get("/api/streams/:id", async (req, res) => {
   const id = Number(req.params.id)
@@ -480,6 +540,8 @@ app.get("/api/streams/:id", async (req, res) => {
       ip_address AS ip,
       rtsp_url AS "rtspUrl",
       hls_url AS "hlsUrl",
+      username,
+      password,
       status,
       active
     FROM cameras
@@ -490,9 +552,9 @@ app.get("/api/streams/:id", async (req, res) => {
 
   const camera = result.rows[0]
 
-const streamSource =
-  camera?.rtspUrl ||
-  camera?.hlsUrl
+const streamSource = camera?.rtspUrl
+  ? buildRtspUrl(camera.rtspUrl, camera.username, camera.password)
+  : camera?.hlsUrl
 
 if (!camera || !streamSource) {
   return res.status(404).json({
@@ -599,7 +661,68 @@ if (!camera || !streamSource) {
     ffmpeg.kill("SIGKILL")
   })
 })
+app.delete("/api/recordings/:id", async (req, res) => {
+  try {
+    const id = Number(req.params.id)
 
+    const result = await pool.query(
+      `
+      SELECT *
+      FROM recordings
+      WHERE id = $1
+      `,
+      [id]
+    )
+
+    const record = result.rows[0]
+
+    if (!record) {
+      return res.status(404).json({
+        message: "Recording not found"
+      })
+    }
+
+    // ลบไฟล์ mp4
+    if (record.file_path) {
+      const filePath = path.join(
+        process.cwd(),
+        record.file_path.replace(/^\/+/, "")
+      )
+
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath)
+      }
+    }
+
+    // ลบ thumbnail
+    if (record.thumbnail_path) {
+      const thumbPath = path.join(
+        process.cwd(),
+        record.thumbnail_path.replace(/^\/+/, "")
+      )
+
+      if (fs.existsSync(thumbPath)) {
+        fs.unlinkSync(thumbPath)
+      }
+    }
+
+    await pool.query(
+      `DELETE FROM recordings WHERE id = $1`,
+      [id]
+    )
+
+    res.json({
+      success: true
+    })
+
+  } catch (err) {
+    console.error(err)
+
+    res.status(500).json({
+      message: "Delete recording failed"
+    })
+  }
+})
 // ── HTTP + WebSocket server ───────────────────────────────────────────────────
 const server = app.listen(PORT, () => {
   console.log(`API server running at http://localhost:${PORT}`)
@@ -616,3 +739,250 @@ wss.on("connection", ws => {
   ws.on("close", () => clearInterval(timer))
 })
 
+const VALID_DIRECTIONS = ["up", "down", "left", "right", "upleft", "upright", "downleft", "downright", "stop"]
+
+async function getCameraById(id) {
+  const result = await pool.query(
+    `SELECT id, camera_name AS name, ip_address AS ip,
+            username, password, status, active
+     FROM cameras WHERE id = $1`,
+    [Number(id)]
+  )
+  return result.rows[0] || null
+}
+
+function basicAuth(username, password) {
+  return "Basic " + Buffer.from(`${username}:${password}`).toString("base64")
+}
+
+app.post("/api/cameras/:id/ptz/move", async (req, res) => {
+  try {
+    const { direction, speed = 5 } = req.body
+
+    if (!VALID_DIRECTIONS.includes(direction)) {
+      return res.status(400).json({ message: `Invalid direction: ${direction}` })
+    }
+
+    const cam = await getCameraById(req.params.id)
+    if (!cam) return res.status(404).json({ message: "Camera not found" })
+    if (!cam.ip || !cam.username || !cam.password) {
+      return res.status(400).json({ message: "Missing camera credentials" })
+    }
+
+    const url = `http://${cam.ip}/cgi-bin/ptz.cgi?action=move&direction=${direction}&speed=${speed}`
+    const r = await fetch(url, {
+      headers: { Authorization: basicAuth(cam.username, cam.password) },
+      signal: AbortSignal.timeout(3000),   // timeout 3 วิ ไม่ค้างรอ
+    })
+
+    const text = await r.text()
+    res.json({ ok: r.ok, status: r.status, url, response: text })
+
+  } catch (err) {
+    if (err.name === "TimeoutError") {
+      return res.status(504).json({ message: "Camera timeout — ตรวจสอบ IP และ network" })
+    }
+    console.error("PTZ move error:", err)
+    res.status(500).json({ message: "PTZ move failed" })
+  }
+})
+
+app.post("/api/cameras/:id/ptz/stop", async (req, res) => {
+  try {
+    const cam = await getCameraById(req.params.id)
+    if (!cam) return res.status(404).json({ message: "Camera not found" })
+
+    const url = `http://${cam.ip}/cgi-bin/ptz.cgi?action=stop`
+    const r = await fetch(url, {
+      headers: { Authorization: basicAuth(cam.username, cam.password) },
+      signal: AbortSignal.timeout(3000),
+    })
+
+    res.json({ ok: r.ok, status: r.status })
+  } catch (err) {
+    res.status(500).json({ message: "PTZ stop failed" })
+  }
+})
+
+
+// ---- API Start Record ----- //
+app.post("/api/cameras/:id/record/start", async (req, res) => {
+  try {
+    const cameraId = Number(req.params.id)
+
+    if (recordingProcesses[cameraId]) {
+      return res.status(400).json({ message: "Camera is already recording" })
+    }
+
+    const result = await pool.query(
+      `
+      SELECT
+        id,
+        camera_name AS name,
+        rtsp_url AS "rtspUrl",
+        username,
+        password
+      FROM cameras
+      WHERE id = $1
+      `,
+      [cameraId]
+    )
+
+    const camera = result.rows[0]
+
+    if (!camera || !camera.rtspUrl) {
+      return res.status(404).json({ message: "Camera RTSP not found" })
+    }
+
+    const streamSource = buildRtspUrl(
+      camera.rtspUrl,
+      camera.username,
+      camera.password
+    )
+
+    const recordingsDir = path.join(process.cwd(), "recordings")
+    ensureDir(recordingsDir)
+
+    const startTime = new Date()
+    const safeName = camera.name.replace(/\s+/g, "-").toLowerCase()
+    const filename = `${safeName}-${Date.now()}.mp4`
+    const fileFullPath = path.join(recordingsDir, filename)
+    const filePath = `/recordings/${filename}`
+
+    const insert = await pool.query(
+      `
+      INSERT INTO recordings
+      (camera_id, file_path, start_time, status)
+      VALUES ($1, $2, $3, 'recording')
+      RETURNING id
+      `,
+      [cameraId, filePath, startTime]
+    )
+
+    const recordingId = insert.rows[0].id
+
+    const ffmpeg = spawn("ffmpeg", [
+      "-rtsp_transport", "tcp",
+      "-fflags", "+genpts",
+      "-use_wallclock_as_timestamps", "1",
+      "-i", streamSource,
+
+      "-an",
+      "-c:v", "libx264",
+      "-preset", "ultrafast",
+      "-tune", "zerolatency",
+      "-pix_fmt", "yuv420p",
+
+      "-reset_timestamps", "1",
+      "-avoid_negative_ts", "make_zero",
+      "-movflags", "+faststart",
+
+      fileFullPath,
+    ])
+
+    recordingProcesses[cameraId] = {
+      process: ffmpeg,
+      recordingId,
+      startTime,
+      fileFullPath,
+      filePath,
+    }
+
+    ffmpeg.stderr.on("data", data => {
+      console.log(`RECORD ${cameraId}:`, data.toString())
+    })
+
+    ffmpeg.on("close", async () => {
+  const rec = recordingProcesses[cameraId]
+  if (!rec) return
+
+  const endTime = new Date()
+
+  const durationSeconds = Math.max(
+    1,
+    Math.round((endTime - rec.startTime) / 1000)
+  )
+
+  // ===== สร้าง Thumbnail =====
+
+  const thumbnailsDir = path.join(process.cwd(), "thumbnails")
+  ensureDir(thumbnailsDir)
+
+  const thumbFilename = `thumb-${rec.recordingId}.jpg`
+  const thumbFullPath = path.join(thumbnailsDir, thumbFilename)
+  const thumbPath = `/thumbnails/${thumbFilename}`
+
+  await new Promise((resolve) => {
+    const thumb = spawn("ffmpeg", [
+      "-i",
+      rec.fileFullPath,
+      "-ss",
+      "00:00:00.5",
+      "-frames:v",
+      "1",
+      "-q:v",
+      "2",
+      thumbFullPath,
+    ])
+
+    thumb.on("close", resolve)
+  })
+
+  // ===== update DB =====
+
+  await pool.query(
+    `
+    UPDATE recordings
+    SET
+      end_time = $1,
+      duration_seconds = $2,
+      status = 'completed',
+      thumbnail_path = $3
+    WHERE id = $4
+    `,
+    [
+      endTime,
+      durationSeconds,
+      thumbPath,
+      rec.recordingId,
+    ]
+  )
+
+  delete recordingProcesses[cameraId]
+})
+ res.json({
+      success: true,
+      recordingId,
+      filePath,
+      status: "recording",
+    })
+
+  } catch (err) {
+    console.error("Start recording error:", err)
+    res.status(500).json({ message: "Start recording failed" })
+  }
+})
+
+// ------- API STOP Recording ------- //
+app.post("/api/cameras/:id/record/stop", async (req, res) => {
+  try {
+    const cameraId = Number(req.params.id)
+    const rec = recordingProcesses[cameraId]
+
+    if (!rec) {
+      return res.status(404).json({ message: "No active recording" })
+    }
+
+    rec.process.kill("SIGINT")
+
+    res.json({
+      success: true,
+      recordingId: rec.recordingId,
+      message: "Stopping recording",
+    })
+
+  } catch (err) {
+    console.error("Stop recording error:", err)
+    res.status(500).json({ message: "Stop recording failed" })
+  }
+})

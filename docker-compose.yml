@@ -31,6 +31,8 @@ services:
 
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./recordings:/app/recordings
+      - ./thumbnails:/app/thumbnails
 
 volumes:
   postgres_data:

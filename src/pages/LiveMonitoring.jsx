@@ -20,8 +20,29 @@ function LiveSlot({ slotIndex, cam, cameras, onChangeCamera }) {
   const hasRtsp = !!cam?.rtspUrl
   const hasHttps = !!cam?.hlsUrl
 
-const handleRecord = () => {
-  setIsRecording(prev => !prev)
+const handleRecord = async () => {
+  if (!cam?.id) return
+
+  try {
+    const endpoint = isRecording
+      ? `/cameras/${cam.id}/record/stop`
+      : `/cameras/${cam.id}/record/start`
+
+    const res = await fetch(
+      `${import.meta.env.VITE_API_BASE_URL}${endpoint}`,
+      { method: "POST" }
+    )
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data.message || "Record API failed")
+    }
+
+    setIsRecording(prev => !prev)
+  } catch (err) {
+    console.error(err)
+    alert(err.message || "Record failed")
+  }
 }
 
 const handleScreenshot = async () => {

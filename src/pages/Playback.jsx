@@ -5,6 +5,7 @@ import { FiTrash2 } from "react-icons/fi"
 
 const ITEMS_PER_PAGE = 4
 
+
 export default function Playback() {
   const [recordings, setRecordings] = useState([])
   const [currentPage, setCurrentPage] = useState(1)
@@ -18,6 +19,7 @@ export default function Playback() {
   const totalPages = Math.ceil(recordings.length / ITEMS_PER_PAGE)
   const startIndex = (currentPage - 1) * ITEMS_PER_PAGE
   const displayRecords = recordings.slice(startIndex, startIndex + ITEMS_PER_PAGE)
+  const [selectedVideo, setSelectedVideo] = useState(null)
 
   return (
     <div className="flex flex-col gap-5">
@@ -50,11 +52,15 @@ export default function Playback() {
           >
             <div className="relative">
               <img
-                src={record.thumbnailPath}
-                className="w-full h-36 object-cover"
-             />
-
-                            <button
+                src={`${import.meta.env.VITE_API_BASE_URL.replace("/api","")}${record.thumbnailPath}`}
+                className="w-full h-36 object-cover cursor-pointer"
+                onClick={() => setSelectedVideo(record)}
+              />
+              <button
+                onClick={() => {
+                  window.location.href =
+                     `${import.meta.env.VITE_API_BASE_URL}/recordings/${record.id}/download`
+                }}
                 className="absolute top-2 right-12
                             w-8 h-8
                             flex items-center justify-center
@@ -65,11 +71,39 @@ export default function Playback() {
                             hover:bg-blue-50
                             hover:text-blue-600
                             transition"
-                >
+              >
                 <FiDownload size={16} />
-                </button>
+              </button>
 
                 <button
+                onClick={async () => {
+                  const ok = confirm(
+                    `Delete recording from ${record.cameraName}?`
+                  )
+
+                  if (!ok) return
+
+                  try {
+                    const res = await fetch(
+                      `${import.meta.env.VITE_API_BASE_URL}/recordings/${record.id}`,
+                      {
+                        method: "DELETE"
+                      }
+                    )
+
+                    if (!res.ok) {
+                      throw new Error("Delete failed")
+                    }
+
+                    setRecordings(prev =>
+                      prev.filter(r => r.id !== record.id)
+                    )
+
+                  } catch (err) {
+                    console.error(err)
+                    alert("Delete failed")
+                  }
+                }}
                 className="absolute top-2 right-2
                             w-8 h-8
                             flex items-center justify-center
@@ -80,9 +114,9 @@ export default function Playback() {
                             hover:bg-red-50
                             hover:text-red-600
                             transition"
-                >
+              >
                 <FiTrash2 size={16} />
-                </button>
+              </button>
 
               <div className="absolute bottom-0 left-0 right-0 bg-black/60 text-white px-3 py-2">
                 <p className="font-semibold text-sm">{record.cameraName}</p>
@@ -168,6 +202,51 @@ export default function Playback() {
           </button>
         </div>
       )}
+      {selectedVideo && (
+  <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50">
+    <div className="bg-white rounded-xl w-[900px] overflow-hidden">
+
+      <div className="flex justify-between items-center p-4 border-b">
+        <h2 className="font-semibold">
+          {selectedVideo.cameraName}
+        </h2>
+
+        <button
+          onClick={() => setSelectedVideo(null)}
+          className="text-xl"
+        >
+          ✕
+        </button>
+      </div>
+
+      <video
+        controls
+        autoPlay
+        className="w-full bg-black"
+        src={`${import.meta.env.VITE_API_BASE_URL.replace("/api","")}${selectedVideo.filePath}`}
+      />
+
+      <div className="p-4 text-sm text-gray-600">
+        <p>Location: {selectedVideo.location}</p>
+
+        <p>
+          Start:
+          {" "}
+          {new Date(selectedVideo.startTime).toLocaleString()}
+        </p>
+
+        <p>
+          Duration:
+          {" "}
+          {Math.floor(selectedVideo.durationSeconds / 60)}
+          {" "}
+          min
+        </p>
+      </div>
+
+    </div>
+  </div>
+)}
     </div>
   )
 }
